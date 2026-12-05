@@ -18,6 +18,7 @@ export const navItems: NavItem[] = [
   { label: "Video Call", href: "/video", icon: "📹", roles: ["admin", "employee"] },
   { label: "Webinars", href: "/webinars", icon: "🎙️", roles: ["admin", "employee"] },
   { label: "Lucky Draw", href: "/draw", icon: "🎲", roles: ["admin"] },
+  { label: "Unified Exam", href: "/unified-exam", icon: "📝", roles: ["admin"] },
   { label: "Messages", href: "/messages", icon: "💬", roles: ["admin"] },
   { label: "Users", href: "/users", icon: "👥", roles: ["admin"] },
   { label: "Settings", href: "/settings", icon: "⚙️", roles: ["admin"] },
