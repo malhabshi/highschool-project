@@ -24,7 +24,7 @@ export type Student = {
   sentToMasarAt?: string | null; // ISO timestamp when it was sent to Masar
   masarStatus?: MasarStatus | null; // what the main Masar website says
   masarCheckedAt?: string | null;
-  masarApplications?: number | null; // how many applications there
+  masarHasApplications?: boolean | null; // has applications there
   sentToMasarBy?: string | null; // staff member who sent it
   masarHiddenAt?: string | null; // hidden: already open on the main Masar website
   createdAt?: string;
@@ -67,12 +67,12 @@ export type Row = {
   masar_hidden_at: string | null;
   masar_status?: MasarStatus | null;
   masar_checked_at?: string | null;
-  masar_applications?: number | null;
+  masar_has_applications?: boolean | null;
   sent_to_masar_by?: string | null;
   masar_checks?: {
     status: MasarStatus;
     checked_at: string;
-    applications: number | null;
+    has_applications: boolean | null;
   } | null;
   created_at: string | null;
   gender: string | null;
@@ -102,7 +102,8 @@ export function fromRow(r: Row): Student {
     source: r.source ?? undefined,
     blueSeen: r.blue_seen ?? false,
     sentToMasarAt: r.sent_to_masar_at ?? null,
-    masarApplications: r.masar_applications ?? r.masar_checks?.applications ?? null,
+    masarHasApplications:
+      r.masar_has_applications ?? r.masar_checks?.has_applications ?? null,
     sentToMasarBy: r.sent_to_masar_by ?? null,
     masarHiddenAt: r.masar_hidden_at ?? null,
     masarStatus: r.masar_status ?? r.masar_checks?.status ?? null,
@@ -339,7 +340,7 @@ export function useMyStudentsData() {
     const my = ++reqId.current;
     const { data } = await supabase
       .from("students")
-      .select("*, masar_checks(status, checked_at, applications)")
+      .select("*, masar_checks(status, checked_at, has_applications)")
       .eq("source", "my-students")
       .is("masar_hidden_at", null)
       .order("created_at", { ascending: true });
@@ -447,7 +448,7 @@ export function useStudentProfile(id: string, role: string, userId: string) {
     const my = ++reqId.current;
     const { data, error } = await supabase
       .from("students")
-      .select("*, masar_checks(status, checked_at, applications)")
+      .select("*, masar_checks(status, checked_at, has_applications)")
       .eq("id", id)
       .maybeSingle();
     if (my !== reqId.current) return;
@@ -469,7 +470,7 @@ export function useStudentProfile(id: string, role: string, userId: string) {
     const neighbour = (dir: "next" | "prev") => {
       let q = supabase
         .from("students")
-        .select("*, masar_checks(status, checked_at, applications)")
+        .select("*, masar_checks(status, checked_at, has_applications)")
         .is("masar_hidden_at", null);
       q = dir === "next" ? q.gt("created_at", created) : q.lt("created_at", created);
       q =

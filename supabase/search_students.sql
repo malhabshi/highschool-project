@@ -51,8 +51,8 @@ as $$
       and (
         p_masar is null
         or coalesce(m.status, 'unchecked') = p_masar
-        or (p_masar = 'open_apps' and m.status = 'open' and m.applications > 0)
-        or (p_masar = 'open_no_apps' and m.status = 'open' and m.applications = 0)
+        or (p_masar = 'open_apps' and m.status = 'open' and m.has_applications)
+        or (p_masar = 'open_no_apps' and m.status = 'open' and not m.has_applications)
       )
       and (p_admin or s.assigned_to = p_user)
       and (
@@ -83,7 +83,7 @@ as $$
     limit p_limit offset p_offset
   )
   select
-    to_jsonb(s.*) || jsonb_build_object('masar_status', m.status, 'masar_checked_at', m.checked_at, 'masar_applications', m.applications) as data,
+    to_jsonb(s.*) || jsonb_build_object('masar_status', m.status, 'masar_checked_at', m.checked_at, 'masar_has_applications', m.has_applications) as data,
     exists (select 1 from students d where d.phone = s.phone and d.id <> s.id) as is_duplicate,
     page.total
   from page
@@ -123,8 +123,8 @@ as $$
     and (
       p_masar is null
       or coalesce(m.status, 'unchecked') = p_masar
-      or (p_masar = 'open_apps' and m.status = 'open' and m.applications > 0)
-      or (p_masar = 'open_no_apps' and m.status = 'open' and m.applications = 0)
+      or (p_masar = 'open_apps' and m.status = 'open' and m.has_applications)
+      or (p_masar = 'open_no_apps' and m.status = 'open' and not m.has_applications)
     )
     and (p_admin or s.assigned_to = p_user)
     and (

@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { callMasar, getCaller, MasarError } from "@/lib/masar-server";
 
 export const maxDuration = 60;
-export const preferredRegion = "fra1"; // next to the database
 
 type Sent = { student_id: string; created: boolean };
 
@@ -12,6 +11,13 @@ export async function POST(req: Request) {
   const caller = await getCaller(req);
   if (!caller)
     return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
+
+  // The main website writes this name in the student's note.
+  if (!caller.name.trim())
+    return NextResponse.json(
+      { error: "Your account has no name. Ask an admin to add it on the Users page." },
+      { status: 400 }
+    );
 
   const { studentId } = await req.json().catch(() => ({}));
   if (typeof studentId !== "string" || !studentId)
@@ -65,14 +71,14 @@ export async function POST(req: Request) {
       masar_employee: s.masar_employee ?? "",
       notes: s.notes ?? "",
       answers,
-      sent_by: { name: caller.name, email: caller.email },
+      sent_by: { name: caller.name.trim(), email: caller.email },
       sent_at: sentAt,
     });
     const { error } = await caller.db
       .from("students")
       .update({
         sent_to_masar_at: sentAt,
-        sent_to_masar_by: caller.name || caller.email,
+        sent_to_masar_by: caller.name.trim(),
         masar_student_id: result.student_id,
         // An admin sending it has reviewed it.
         ...(caller.admin ? { blue_seen: true } : {}),

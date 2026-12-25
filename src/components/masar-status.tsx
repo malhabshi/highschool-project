@@ -12,10 +12,10 @@ const LOOK: Record<MasarStatus, { text: string; className: string }> = {
 
 export function MasarBadge({
   status,
-  applications,
+  hasApplications,
 }: {
   status?: MasarStatus | null;
-  applications?: number | null;
+  hasApplications?: boolean | null;
 }) {
   const look = status ? LOOK[status] : null;
   return (
@@ -25,8 +25,8 @@ export function MasarBadge({
       }`}
     >
       {look?.text ?? "Masar: not checked"}
-      {status && status !== "none" && applications != null &&
-        ` · ${applications === 0 ? "no applications" : applications === 1 ? "1 application" : `${applications} applications`}`}
+      {status && status !== "none" && hasApplications != null &&
+        (hasApplications ? " · has applications" : " · no applications")}
     </span>
   );
 }
@@ -39,7 +39,7 @@ export function LiveMasarStatus({ student }: { student: Student }) {
   const [live, setLive] = useState<{
     id: string;
     status: MasarStatus | null;
-    applications: number | null;
+    hasApplications: boolean | null;
   } | null>(null);
   const [failed, setFailed] = useState(false);
   const { id, masarCheckedAt } = student;
@@ -48,7 +48,7 @@ export function LiveMasarStatus({ student }: { student: Student }) {
     if (masarCheckedAt && Date.now() - Date.parse(masarCheckedAt) < FRESH_MS) return;
     let active = true;
     checkOne(id)
-      .then((r) => active && (setLive({ id, status: r.status, applications: r.applications }), setFailed(false)))
+      .then((r) => active && (setLive({ id, status: r.status, hasApplications: r.hasApplications }), setFailed(false)))
       .catch(() => active && setFailed(true));
     return () => {
       active = false;
@@ -59,7 +59,9 @@ export function LiveMasarStatus({ student }: { student: Student }) {
     <span className="mt-1 flex flex-wrap items-center gap-2">
       <MasarBadge
         status={live?.id === id ? live.status : student.masarStatus}
-        applications={live?.id === id ? live.applications : student.masarApplications}
+        hasApplications={
+          live?.id === id ? live.hasApplications : student.masarHasApplications
+        }
       />
       {failed && (
         <span className="text-xs text-slate-500">Could not check with Masar just now.</span>

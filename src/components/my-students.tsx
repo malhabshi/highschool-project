@@ -221,7 +221,7 @@ function Column({
                 </a>
               </div>
               <div className="mt-1">
-                <MasarBadge status={s.masarStatus} applications={s.masarApplications} />
+                <MasarBadge status={s.masarStatus} hasApplications={s.masarHasApplications} />
               </div>
               {s.school && (
                 <div className="text-xs text-slate-500">{s.school}</div>

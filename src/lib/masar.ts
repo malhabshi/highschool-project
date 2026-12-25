@@ -33,7 +33,7 @@ export const sendToMasar = (studentId: string) =>
   post<{ sentAt: string; created: boolean }>("/api/masar/send", { studentId });
 
 export const checkOne = (studentId: string) =>
-  post<{ status: MasarStatus | null; applications: number | null }>("/api/masar/check", { studentId });
+  post<{ status: MasarStatus | null; hasApplications: boolean | null }>("/api/masar/check", { studentId });
 
 type CheckPage = {
   total: number;
@@ -43,38 +43,20 @@ type CheckPage = {
   matches: MasarMatch[];
 };
 
-// Asks the main website about every visible student, 4 pages at a time.
+// Asks the main website about every visible student, one request at a time.
 export async function checkMasar(onProgress: (checked: number, total: number) => void) {
-  const all: MasarMatch[] = [];
+  const matches: MasarMatch[] = [];
   let checked = 0;
   let closed = 0;
-  let total = 0;
-  const run = async (page: number) => {
+  for (let page = 0; ; page++) {
     const r = await post<CheckPage>("/api/masar/check", { page });
-    all.push(...r.matches);
+    matches.push(...r.matches);
     checked += r.checked;
     closed += r.closed;
-    total = r.total;
-    onProgress(checked, total);
-    return r;
-  };
-  const first = await run(0);
-  const pages = Math.ceil(first.total / first.pageSize);
-  let next = 1;
-  let stop = false;
-  await Promise.all(
-    Array.from({ length: 4 }, async () => {
-      while (next < pages && !stop) {
-        try {
-          await run(next++);
-        } catch (e) {
-          stop = true;
-          throw e;
-        }
-      }
-    })
-  );
-  return { matches: all, checked, closed };
+    onProgress(checked, r.total);
+    if (!r.checked || (page + 1) * r.pageSize >= r.total)
+      return { matches, checked, closed };
+  }
 }
 
 // Hide students that are already open on the main website (or show them again).

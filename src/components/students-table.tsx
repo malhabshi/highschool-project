@@ -592,7 +592,7 @@ export function StudentsTable() {
                     )}
                     <td className="px-5 py-3">
                       <div className="flex flex-wrap items-center gap-1">
-                        <MasarBadge status={s.masarStatus} applications={s.masarApplications} />
+                        <MasarBadge status={s.masarStatus} hasApplications={s.masarHasApplications} />
                         {isDuplicate && (
                           <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
                             Duplicated profile
