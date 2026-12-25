@@ -1,5 +1,7 @@
 "use client";
 
+import { SendToMasarButton } from "@/components/send-to-masar";
+import { LiveMasarStatus } from "@/components/masar-status";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -145,8 +147,8 @@ export function StudentProfile({ id }: { id: string }) {
 
   const isAdmin = role === "admin";
 
-  // "Send to Masar" is admin-only and applies to students who answered Yes to
-  // question B.
+  // "Send to Masar" applies to students who answered Yes to question B. Admins
+  // can send anyone; other staff only their own (the server checks this too).
   const cardB = questions[1]?.id;
   const cardBYes = !!cardB && student.answers?.[cardB] === true;
 
@@ -230,6 +232,7 @@ export function StudentProfile({ id }: { id: string }) {
             <p className="text-sm text-slate-500">
               Assigned to {nameOf(users, student.assignedTo)}
             </p>
+            <LiveMasarStatus student={student} />
             {student.tag && (
               <span className="mt-1 inline-block rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-medium text-indigo-700">
                 {student.tag}
@@ -237,22 +240,17 @@ export function StudentProfile({ id }: { id: string }) {
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            {isAdmin && cardBYes && (
+            {cardBYes && (isAdmin || student.assignedTo === user.id) && (
               student.sentToMasarAt ? (
                 <span className="rounded-full bg-green-100 px-3 py-1.5 text-sm font-medium text-green-700">
                   Sent to Masar · {fmtKuwait(student.sentToMasarAt)}
+                  {student.sentToMasarBy && ` · by ${student.sentToMasarBy}`}
                 </span>
               ) : (
-                <button
-                  onClick={() =>
-                    update(student.id, {
-                      sentToMasarAt: new Date().toISOString(),
-                    })
-                  }
-                  className="rounded-lg bg-blue-800 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-900"
-                >
-                  Send to Masar
-                </button>
+                <SendToMasarButton
+                  studentId={student.id}
+                  className="rounded-lg px-4 py-2 text-sm"
+                />
               )
             )}
             {!editing && (

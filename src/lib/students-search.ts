@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { uid } from "@/lib/uid";
-import { fromRow, type Row, type Student } from "@/lib/students";
+import { fromRow, rememberStudents, type Row, type Student } from "@/lib/students";
 
 // The filter/search/paging state that drives a server-side query.
 export type SearchParams = {
@@ -15,6 +15,7 @@ export type SearchParams = {
   country: string | null;
   gender: string | null;
   tag: string | null;
+  masar: string | null; // open | open_apps | open_no_apps | closed | none | unchecked
   yesno: Record<string, string>; // questionId -> "true" | "false"
   multi: Record<string, string>; // questionId -> option
   cardB: string | null;
@@ -35,6 +36,7 @@ function rpcArgs(p: SearchParams) {
     p_country: p.country,
     p_gender: p.gender,
     p_tag: p.tag,
+    p_masar: p.masar,
     p_yesno: p.yesno,
     p_multi: p.multi,
     p_card_b: p.cardB,
@@ -45,6 +47,58 @@ function rpcArgs(p: SearchParams) {
 }
 
 type SearchRow = { data: Row; is_duplicate: boolean; total: number };
+type Result = { rows: Student[]; dupIds: Set<string>; total: number };
+
+// Pages already loaded in this tab: shown at once, then refreshed.
+const pages = new Map<string, Result>();
+const keyOf = (p: SearchParams) => JSON.stringify(p);
+
+async function fetchPage(p: SearchParams): Promise<Result | null> {
+  const { data, error } = await supabase.rpc("search_students", {
+    ...rpcArgs(p),
+    p_limit: p.pageSize,
+    p_offset: (p.page - 1) * p.pageSize,
+  });
+  if (error) return null;
+  const list = (data ?? []) as SearchRow[];
+  const result = {
+    rows: list.map((r) => fromRow(r.data)),
+    dupIds: new Set(list.filter((r) => r.is_duplicate).map((r) => r.data.id)),
+    total: Number(list[0]?.total ?? 0),
+  };
+  if (pages.size > 60) pages.clear();
+  pages.set(keyOf(p), result);
+  rememberStudents(result.rows);
+  return result;
+}
+
+// Run up to 5 requests at a time over a long list; the first error stops it.
+async function inChunks<T>(
+  list: T[],
+  size: number,
+  work: (chunk: T[], start: number) => PromiseLike<{ error: { message: string } | null }>,
+  onDone?: (count: number) => void
+) {
+  let next = 0;
+  let done = 0;
+  const worker = async () => {
+    while (next < list.length) {
+      const start = next;
+      next += size;
+      const chunk = list.slice(start, start + size);
+      const { error } = await work(chunk, start);
+      if (error) {
+        next = list.length;
+        throw new Error(error.message);
+      }
+      done += chunk.length;
+      onDone?.(done);
+    }
+  };
+  const results = await Promise.allSettled(Array.from({ length: 5 }, worker));
+  const failed = results.find((r) => r.status === "rejected");
+  if (failed) throw new Error(`${(failed.reason as Error).message} (${done} of ${list.length} done)`);
+}
 
 // Fetches one page of students from the database (server-side filter/sort/page).
 export function useStudentSearch(params: SearchParams) {
@@ -60,21 +114,24 @@ export function useStudentSearch(params: SearchParams) {
   const refetch = useCallback(async () => {
     const my = ++reqId.current;
     setLoading(true);
-    const { data, error } = await supabase.rpc("search_students", {
-      ...rpcArgs(params),
-      p_limit: params.pageSize,
-      p_offset: (params.page - 1) * params.pageSize,
-    });
+    const show = (r: Result) => {
+      setRows(r.rows);
+      setDupIds(r.dupIds);
+      setTotal(r.total);
+      setLoading(false);
+    };
+    const known = pages.get(key);
+    if (known) show(known);
+    const result = await fetchPage(params);
     if (my !== reqId.current) return;
-    if (error) {
+    if (!result) {
       setLoading(false);
       return;
     }
-    const list = (data ?? []) as SearchRow[];
-    setRows(list.map((r) => fromRow(r.data)));
-    setDupIds(new Set(list.filter((r) => r.is_duplicate).map((r) => r.data.id)));
-    setTotal(Number(list[0]?.total ?? 0));
-    setLoading(false);
+    show(result);
+    // Get the next page ready so "Next" is instant.
+    if (params.page * params.pageSize < result.total)
+      void fetchPage({ ...params, page: params.page + 1 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
@@ -100,7 +157,10 @@ export function useStudentSearch(params: SearchParams) {
         { event: "*", schema: "public", table: "students" },
         () => {
           if (t) clearTimeout(t);
-          t = setTimeout(() => refetchRef.current(), 400);
+          t = setTimeout(() => {
+            pages.clear();
+            refetchRef.current();
+          }, 1500);
         }
       )
       .subscribe();
@@ -112,8 +172,16 @@ export function useStudentSearch(params: SearchParams) {
 
   // All matching ids across every page (for "select all").
   const allMatchingIds = useCallback(async () => {
-    const { data } = await supabase.rpc("search_student_ids", rpcArgs(params));
-    return (data ?? []) as string[];
+    // The server returns at most 1000 rows per request.
+    const ids: string[] = [];
+    for (;;) {
+      const { data, error } = await supabase
+        .rpc("search_student_ids", rpcArgs(params))
+        .range(ids.length, ids.length + 999);
+      if (error) throw new Error(error.message);
+      ids.push(...((data ?? []) as string[]));
+      if ((data ?? []).length < 1000) return ids;
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
@@ -126,6 +194,7 @@ export function useStudentFacets(admin: boolean, userId: string) {
   const [majors, setMajors] = useState<string[]>([]);
   const [countries, setCountries] = useState<string[]>([]);
   const [tags, setTags] = useState<string[]>([]);
+  const [version, setVersion] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -143,9 +212,10 @@ export function useStudentFacets(admin: boolean, userId: string) {
     return () => {
       active = false;
     };
-  }, [admin, userId]);
+  }, [admin, userId, version]);
 
-  return { schools, majors, countries, tags };
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
+  return { schools, majors, countries, tags, reload };
 }
 
 // Direct DB mutations (no local list; the caller refetches the page after).
@@ -189,28 +259,35 @@ export function useStudentMutations() {
         major?: string;
         withMasar?: boolean;
         masarEmployee?: string;
-      }[]
+      }[],
+      onProgress?: (done: number) => void
     ) => {
-      // Insert in chunks so very large uploads don't exceed request limits.
-      const chunkSize = 500;
-      for (let i = 0; i < list.length; i += chunkSize) {
-        await supabase.from("students").insert(
-          list.slice(i, i + chunkSize).map((d) => ({
-            name: d.name,
-            phone: d.phone,
-            school: d.school ?? "",
-            assigned_to: d.assignedTo || null,
-            tag: d.tag ?? null,
-            gender: d.gender ?? "N/A",
-            student_number: d.studentNumber ?? null,
-            phone2: d.phone2 ?? "",
-            accepted_country: d.acceptedCountry ?? "",
-            major: d.major ?? "",
-            with_masar: d.withMasar ?? false,
-            masar_employee: d.withMasar ? d.masarEmployee ?? "" : "",
-          }))
-        );
-      }
+      // One millisecond apart, so the list keeps the file's order and
+      // Next/Previous on a profile never skips anyone.
+      const now = Date.now();
+      await inChunks(
+        list,
+        500,
+        (chunk, start) =>
+          supabase.from("students").insert(
+            chunk.map((d, i) => ({
+              name: d.name,
+              phone: d.phone,
+              school: d.school ?? "",
+              assigned_to: d.assignedTo || null,
+              tag: d.tag ?? null,
+              gender: d.gender ?? "N/A",
+              student_number: d.studentNumber ?? null,
+              phone2: d.phone2 ?? "",
+              accepted_country: d.acceptedCountry ?? "",
+              major: d.major ?? "",
+              with_masar: d.withMasar ?? false,
+              masar_employee: d.withMasar ? d.masarEmployee ?? "" : "",
+              created_at: new Date(now + start + i).toISOString(),
+            }))
+          ),
+        onProgress
+      );
     },
     []
   );
@@ -220,14 +297,13 @@ export function useStudentMutations() {
   }, []);
 
   const removeMany = useCallback(async (ids: string[]) => {
-    await supabase.from("students").delete().in("id", ids);
+    await inChunks(ids, 200, (c) => supabase.from("students").delete().in("id", c));
   }, []);
 
   const assignMany = useCallback(async (ids: string[], staffId: string) => {
-    await supabase
-      .from("students")
-      .update({ assigned_to: staffId || null })
-      .in("id", ids);
+    await inChunks(ids, 200, (c) =>
+      supabase.from("students").update({ assigned_to: staffId || null }).in("id", c)
+    );
   }, []);
 
   const update = useCallback(

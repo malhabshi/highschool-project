@@ -44,15 +44,22 @@ export function NotificationBell() {
   useEffect(() => {
     if (!isAdmin) return;
     refetch();
+    // Many changes at once (an upload) cause one reload, not one each.
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const later = () => {
+      clearTimeout(t);
+      t = setTimeout(refetch, 2000);
+    };
     const channel = supabase
       .channel(`bell-${uid()}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "students" },
-        () => refetch()
+        later
       )
       .subscribe();
     return () => {
+      clearTimeout(t);
       supabase.removeChannel(channel);
     };
   }, [isAdmin, refetch]);

@@ -17,7 +17,8 @@ export function StatCards() {
   const refetch = useCallback(async () => {
     let totalQ = supabase
       .from("students")
-      .select("*", { count: "exact", head: true });
+      .select("*", { count: "exact", head: true })
+      .is("masar_hidden_at", null);
     let sentQ = supabase
       .from("students")
       .select("*", { count: "exact", head: true })
@@ -43,15 +44,22 @@ export function StatCards() {
 
   useEffect(() => {
     refetch();
+    // Many changes at once (an upload) cause one reload, not one each.
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const later = () => {
+      clearTimeout(t);
+      t = setTimeout(refetch, 2000);
+    };
     const channel = supabase
       .channel(`stats-${uid()}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "students" },
-        () => refetch()
+        later
       )
       .subscribe();
     return () => {
+      clearTimeout(t);
       supabase.removeChannel(channel);
     };
   }, [refetch]);

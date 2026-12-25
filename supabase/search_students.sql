@@ -3,6 +3,9 @@
 drop function if exists search_students(text,text,uuid,text,text,text,text,jsonb,jsonb,text,text,boolean,uuid,int,int);
 drop function if exists search_student_ids(text,text,uuid,text,text,text,text,jsonb,jsonb,boolean,uuid);
 
+drop function if exists search_students(text,text,uuid,text,text,text,text,text,jsonb,jsonb,text,text,boolean,uuid,int,int);
+drop function if exists search_student_ids(text,text,uuid,text,text,text,text,text,jsonb,jsonb,boolean,uuid);
+
 create or replace function search_students(
   p_search text default '',
   p_assigned_mode text default 'any',   -- 'any' | 'unassigned' | 'employee'
@@ -19,17 +22,38 @@ create or replace function search_students(
   p_admin boolean default true,
   p_user uuid default null,
   p_limit int default 50,
-  p_offset int default 0
+  p_offset int default 0,
+  p_masar text default null              -- 'open' | 'open_apps' | 'open_no_apps' | 'closed' | 'none' | 'unchecked'
 )
 returns table (data jsonb, is_duplicate boolean, total bigint)
 language sql
 stable
 security invoker
 as $$
-  with filtered as (
-    select s.*
+  -- Pick the page first, then do the per-student work for those rows only.
+  with page as (
+    select
+      s.id,
+      s.created_at,
+      case
+        when p_admin and p_card_b is not null and p_card_d is not null
+             and s.answers ->> p_card_b = 'true'
+             and s.answers ->> p_card_d = 'true'
+             and s.sent_to_masar_at is null then 2
+        when p_card_b is not null and s.answers ->> p_card_b = 'true' then 1
+        else 0
+      end as priority,
+      count(*) over () as total
     from students s
+    left join masar_checks m on m.student_id = s.id
     where (s.source is null or s.source <> 'my-students')
+      and s.masar_hidden_at is null
+      and (
+        p_masar is null
+        or coalesce(m.status, 'unchecked') = p_masar
+        or (p_masar = 'open_apps' and m.status = 'open' and m.applications > 0)
+        or (p_masar = 'open_no_apps' and m.status = 'open' and m.applications = 0)
+      )
       and (p_admin or s.assigned_to = p_user)
       and (
         not p_admin
@@ -55,25 +79,17 @@ as $$
         select 1 from jsonb_each_text(p_multi) f
         where coalesce((s.answers -> f.key) ? f.value, false) = false
       )
+    order by priority desc, s.created_at asc, s.id asc
+    limit p_limit offset p_offset
   )
   select
-    to_jsonb(f.*) as data,
-    (select count(*) from students d where d.phone = f.phone) > 1 as is_duplicate,
-    count(*) over () as total
-  from filtered f
-  order by
-    (
-      case
-        when p_admin and p_card_b is not null and p_card_d is not null
-             and f.answers ->> p_card_b = 'true'
-             and f.answers ->> p_card_d = 'true'
-             and f.sent_to_masar_at is null then 2
-        when p_card_b is not null and f.answers ->> p_card_b = 'true' then 1
-        else 0
-      end
-    ) desc,
-    f.created_at asc
-  limit p_limit offset p_offset;
+    to_jsonb(s.*) || jsonb_build_object('masar_status', m.status, 'masar_checked_at', m.checked_at, 'masar_applications', m.applications) as data,
+    exists (select 1 from students d where d.phone = s.phone and d.id <> s.id) as is_duplicate,
+    page.total
+  from page
+  join students s on s.id = page.id
+  left join masar_checks m on m.student_id = s.id
+  order by page.priority desc, page.created_at asc, page.id asc;
 $$;
 
 grant execute on function search_students to anon, authenticated;
@@ -91,7 +107,8 @@ create or replace function search_student_ids(
   p_yesno jsonb default '{}'::jsonb,
   p_multi jsonb default '{}'::jsonb,
   p_admin boolean default true,
-  p_user uuid default null
+  p_user uuid default null,
+  p_masar text default null
 )
 returns setof uuid
 language sql
@@ -100,7 +117,15 @@ security invoker
 as $$
   select s.id
   from students s
+  left join masar_checks m on m.student_id = s.id
   where (s.source is null or s.source <> 'my-students')
+    and s.masar_hidden_at is null
+    and (
+      p_masar is null
+      or coalesce(m.status, 'unchecked') = p_masar
+      or (p_masar = 'open_apps' and m.status = 'open' and m.applications > 0)
+      or (p_masar = 'open_no_apps' and m.status = 'open' and m.applications = 0)
+    )
     and (p_admin or s.assigned_to = p_user)
     and (
       not p_admin
@@ -125,7 +150,8 @@ as $$
     and not exists (
       select 1 from jsonb_each_text(p_multi) f
       where coalesce((s.answers -> f.key) ? f.value, false) = false
-    );
+    )
+  order by s.created_at, s.id;
 $$;
 
 grant execute on function search_student_ids to anon, authenticated;
@@ -145,6 +171,7 @@ as $$
       select jsonb_agg(distinct school order by school)
       from students
       where (source is null or source <> 'my-students')
+        and masar_hidden_at is null
         and (p_admin or assigned_to = p_user)
         and coalesce(school, '') <> ''
     ), '[]'::jsonb),
@@ -152,6 +179,7 @@ as $$
       select jsonb_agg(distinct major order by major)
       from students
       where (source is null or source <> 'my-students')
+        and masar_hidden_at is null
         and (p_admin or assigned_to = p_user)
         and coalesce(major, '') <> ''
     ), '[]'::jsonb),
@@ -159,6 +187,7 @@ as $$
       select jsonb_agg(distinct accepted_country order by accepted_country)
       from students
       where (source is null or source <> 'my-students')
+        and masar_hidden_at is null
         and (p_admin or assigned_to = p_user)
         and coalesce(accepted_country, '') <> ''
     ), '[]'::jsonb),
@@ -166,6 +195,7 @@ as $$
       select jsonb_agg(distinct tag order by tag)
       from students
       where (source is null or source <> 'my-students')
+        and masar_hidden_at is null
         and (p_admin or assigned_to = p_user)
         and coalesce(tag, '') <> ''
     ), '[]'::jsonb)

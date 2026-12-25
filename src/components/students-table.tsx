@@ -1,5 +1,8 @@
 "use client";
 
+import { SendToMasarButton } from "@/components/send-to-masar";
+import { MasarBadge } from "@/components/masar-status";
+import { checkMasar } from "@/lib/masar";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRole } from "@/components/role-context";
@@ -27,6 +30,22 @@ function fmtKuwait(iso: string) {
 
 const PAGE_SIZE = 50;
 
+// The page and filters stay as they were when you come back from a profile.
+const START = {
+  userId: "",
+  search: "",
+  assignFilter: "any",
+  schoolFilter: "any",
+  majorFilter: "any",
+  countryFilter: "any",
+  genderFilter: "any",
+  listFilter: "any",
+  masarFilter: "any",
+  filters: {} as Record<string, string>,
+  page: 1,
+};
+let lastView = START;
+
 export function StudentsTable() {
   const { user, role } = useRole();
   const isAdmin = role === "admin";
@@ -39,19 +58,23 @@ export function StudentsTable() {
   const mutations = useStudentMutations();
 
   // Filter state.
-  const [searchInput, setSearchInput] = useState("");
-  const [search, setSearch] = useState(""); // debounced
-  const [assignFilter, setAssignFilter] = useState("any");
-  const [schoolFilter, setSchoolFilter] = useState("any");
-  const [majorFilter, setMajorFilter] = useState("any");
-  const [countryFilter, setCountryFilter] = useState("any");
-  const [genderFilter, setGenderFilter] = useState("any");
-  const [listFilter, setListFilter] = useState("any");
-  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [start] = useState(() => (lastView.userId === user.id ? lastView : START));
+  const [searchInput, setSearchInput] = useState(start.search);
+  const [search, setSearch] = useState(start.search); // debounced
+  const [assignFilter, setAssignFilter] = useState(start.assignFilter);
+  const [schoolFilter, setSchoolFilter] = useState(start.schoolFilter);
+  const [majorFilter, setMajorFilter] = useState(start.majorFilter);
+  const [countryFilter, setCountryFilter] = useState(start.countryFilter);
+  const [genderFilter, setGenderFilter] = useState(start.genderFilter);
+  const [listFilter, setListFilter] = useState(start.listFilter);
+  const [masarFilter, setMasarFilter] = useState(start.masarFilter);
+  const [filters, setFilters] = useState<Record<string, string>>(start.filters);
   const setFilter = (id: string, v: string) =>
     setFilters((prev) => ({ ...prev, [id]: v }));
 
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(start.page);
+  const [working, setWorking] = useState("");
+  const [actionError, setActionError] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [assignTarget, setAssignTarget] = useState("");
   const [adding, setAdding] = useState(false);
@@ -64,18 +87,38 @@ export function StudentsTable() {
   }, [searchInput]);
 
   // Reset to page 1 when a filter/search changes.
-  useEffect(() => {
-    setPage(1);
-  }, [
+  const filterKey = JSON.stringify([
     assignFilter,
     schoolFilter,
     majorFilter,
     countryFilter,
     genderFilter,
     listFilter,
+    masarFilter,
     search,
     filters,
   ]);
+  const [pageFor, setPageFor] = useState(filterKey);
+  if (pageFor !== filterKey) {
+    setPageFor(filterKey);
+    setPage(1);
+  }
+
+  useEffect(() => {
+    lastView = {
+      userId: user.id,
+      search,
+      assignFilter,
+      schoolFilter,
+      majorFilter,
+      countryFilter,
+      genderFilter,
+      listFilter,
+      masarFilter,
+      filters,
+      page,
+    };
+  });
 
   // Translate the question filters into the yes/no + multi maps the server wants.
   const yesno: Record<string, string> = {};
@@ -104,6 +147,7 @@ export function StudentsTable() {
     country: countryFilter === "any" ? null : countryFilter,
     gender: genderFilter === "any" ? null : genderFilter,
     tag: listFilter === "any" ? null : listFilter,
+    masar: masarFilter === "any" ? null : masarFilter,
     yesno,
     multi,
     cardB,
@@ -114,8 +158,9 @@ export function StudentsTable() {
     pageSize: PAGE_SIZE,
   };
 
-  const { rows, dupIds, total, loading, refetch } = useStudentSearch(params);
-  const { schools, majors, countries, tags } = useStudentFacets(
+  const { rows, dupIds, total, loading, refetch, allMatchingIds } =
+    useStudentSearch(params);
+  const { schools, majors, countries, tags, reload } = useStudentFacets(
     isAdmin,
     user.id
   );
@@ -157,32 +202,52 @@ export function StudentsTable() {
     });
   }
 
+  // Long actions show that they are running, and say so when they fail.
+  async function act(label: string, work: () => Promise<void>) {
+    setWorking(label);
+    setActionError("");
+    try {
+      await work();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Something went wrong.");
+    } finally {
+      setWorking("");
+      refetch();
+    }
+  }
+
+  const selectAllMatching = () =>
+    act("Selecting…", async () => setSelected(new Set(await allMatchingIds())));
+
   async function deleteSelected() {
     const ids = [...selected];
     if (ids.length === 0) return;
     if (confirm(`Delete ${ids.length} selected profile(s)?`)) {
-      await mutations.removeMany(ids);
-      setSelected(new Set());
-      refetch();
+      await act("Deleting…", async () => {
+        await mutations.removeMany(ids);
+        setSelected(new Set());
+      });
     }
   }
 
   async function assignSelected() {
     const ids = [...selected];
     if (ids.length === 0 || !assignTarget) return;
-    await mutations.assignMany(ids, assignTarget);
-    setSelected(new Set());
-    setAssignTarget("");
-    refetch();
+    await act("Assigning…", async () => {
+      await mutations.assignMany(ids, assignTarget);
+      setSelected(new Set());
+      setAssignTarget("");
+    });
   }
 
   async function unassignSelected() {
     const ids = [...selected];
     if (ids.length === 0) return;
     if (confirm(`Unassign ${ids.length} selected profile(s)?`)) {
-      await mutations.assignMany(ids, "");
-      setSelected(new Set());
-      refetch();
+      await act("Unassigning…", async () => {
+        await mutations.assignMany(ids, "");
+        setSelected(new Set());
+      });
     }
   }
 
@@ -211,19 +276,21 @@ export function StudentsTable() {
             </select>
             <button
               onClick={assignSelected}
-              disabled={!assignTarget}
+              disabled={!assignTarget || !!working}
               className="rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300"
             >
               Assign ({selected.size})
             </button>
             <button
               onClick={unassignSelected}
+              disabled={!!working}
               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
             >
               Unassign ({selected.size})
             </button>
             <button
               onClick={deleteSelected}
+              disabled={!!working}
               className="rounded-lg bg-red-600 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-red-700"
             >
               Delete selected ({selected.size})
@@ -252,6 +319,33 @@ export function StudentsTable() {
         )}
       </div>
 
+      {isAdmin && (selected.size > 0 || working || actionError) && (
+        <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-blue-50 px-5 py-2 text-sm">
+          {working ? (
+            <span>{working}</span>
+          ) : (
+            selected.size > 0 && (
+              <>
+                <span>{selected.size} selected</span>
+                {selected.size < total && (
+                  <button onClick={selectAllMatching} className="font-medium text-blue-700 underline">
+                    Select all {total} that match the filters
+                  </button>
+                )}
+                <button onClick={() => setSelected(new Set())} className="text-blue-700 underline">
+                  Clear
+                </button>
+              </>
+            )
+          )}
+          {actionError && (
+            <span role="alert" className="text-red-700">
+              {actionError}
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Add-student form (admin) */}
       {isAdmin && adding && (
         <AddStudentForm
@@ -269,10 +363,15 @@ export function StudentsTable() {
       {isAdmin && bulkOpen && (
         <BulkUploadPanel
           onCancel={() => setBulkOpen(false)}
-          onImport={async (list) => {
-            await mutations.addStudentsBulk(list);
-            refetch();
+          onImport={async (list, onProgress) => {
+            try {
+              await mutations.addStudentsBulk(list, onProgress);
+            } finally {
+              refetch();
+              reload();
+            }
           }}
+          onChecked={refetch}
         />
       )}
 
@@ -344,6 +443,20 @@ export function StudentsTable() {
           options={[
             { v: "any", l: "Any" },
             ...tags.map((t) => ({ v: t, l: t })),
+          ]}
+        />
+        <FilterSelect
+          label="Main Masar website"
+          value={masarFilter}
+          onChange={setMasarFilter}
+          options={[
+            { v: "any", l: "Any" },
+            { v: "none", l: "Not in Masar" },
+            { v: "open", l: "Registered (all open)" },
+            { v: "open_apps", l: "Registered, has applications" },
+            { v: "open_no_apps", l: "Registered, no applications" },
+            { v: "closed", l: "Closed" },
+            { v: "unchecked", l: "Not checked yet" },
           ]}
         />
         {questions.map((q) => (
@@ -479,6 +592,7 @@ export function StudentsTable() {
                     )}
                     <td className="px-5 py-3">
                       <div className="flex flex-wrap items-center gap-1">
+                        <MasarBadge status={s.masarStatus} applications={s.masarApplications} />
                         {isDuplicate && (
                           <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
                             Duplicated profile
@@ -489,31 +603,19 @@ export function StudentsTable() {
                             Deletion requested
                           </span>
                         )}
-                        {isAdmin &&
-                          isCardBYes(s) &&
+                        {isCardBYes(s) &&
                           (s.sentToMasarAt ? (
                             <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-700">
                               Sent to Masar · {fmtKuwait(s.sentToMasarAt)}
+                              {s.sentToMasarBy && ` · by ${s.sentToMasarBy}`}
                             </span>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await mutations.update(s.id, {
-                                  sent_to_masar_at: new Date().toISOString(),
-                                });
-                                refetch();
-                              }}
-                              className="rounded-md bg-blue-800 px-2 py-0.5 text-xs font-semibold text-white transition-colors hover:bg-blue-900"
-                            >
-                              Send to Masar
-                            </button>
+                            <SendToMasarButton
+                              studentId={s.id}
+                              onSent={refetch}
+                              className="rounded-md px-2 py-0.5 text-xs"
+                            />
                           ))}
-                        {!isDuplicate &&
-                          !s.deletionRequested &&
-                          !(isAdmin && isCardBYes(s)) && (
-                            <span className="text-xs text-slate-400">—</span>
-                          )}
                       </div>
                     </td>
                     {isAdmin && (
@@ -651,12 +753,16 @@ function normPhone(raw: string) {
 
 function BulkUploadPanel({
   onImport,
+  onChecked,
   onCancel,
 }: {
-  onImport: (list: BulkRow[]) => void;
+  onImport: (list: BulkRow[], onProgress: (done: number) => void) => Promise<void>;
+  onChecked: () => void;
   onCancel: () => void;
 }) {
   const [result, setResult] = useState("");
+  const [busy, setBusy] = useState("");
+  const [problem, setProblem] = useState("");
   const [tag, setTag] = useState("");
 
   function downloadTemplate() {
@@ -683,8 +789,16 @@ function BulkUploadPanel({
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => {
+    setResult("");
+    setProblem("");
+    reader.onerror = () => setProblem("The file could not be read.");
+    reader.onload = async () => {
       const text = String(reader.result ?? "");
+      // Excel's plain "CSV" breaks Arabic names; refuse it rather than save them broken.
+      if (text.includes("\uFFFD")) {
+        setProblem('The Arabic text in this file is not readable. In Excel, save it as "CSV UTF-8" and upload again.');
+        return;
+      }
       const rows = parseCSV(text).filter((r) => r.some((c) => c.trim() !== ""));
       // Drop the header row if it looks like one.
       const head0 = rows[0]?.[0]?.trim().toLowerCase();
@@ -692,6 +806,8 @@ function BulkUploadPanel({
 
       const valid: BulkRow[] = [];
       let skipped = 0;
+      let repeated = 0;
+      const phones = new Set<string>();
       for (const r of rows) {
         let name = (r[0] ?? "").trim();
         let phone = normPhone(r[1] ?? "");
@@ -718,6 +834,12 @@ function BulkUploadPanel({
           skipped++;
           continue;
         }
+        // The same number twice in one file is one student.
+        if (phones.has(phone)) {
+          repeated++;
+          continue;
+        }
+        phones.add(phone);
         // Imported unassigned, tagged with the list name.
         valid.push({
           name: name || phone,
@@ -734,12 +856,48 @@ function BulkUploadPanel({
           masarEmployee,
         });
       }
-      if (valid.length) onImport(valid);
+      const wrong = valid.filter((v) => v.phone.length !== 8).length;
+      if (!valid.length) {
+        setProblem("No students with a phone number were found in the file.");
+        return;
+      }
+      setBusy(`Uploading 0 of ${valid.length}…`);
+      try {
+        await onImport(valid, (n) => setBusy(`Uploading ${n} of ${valid.length}…`));
+      } catch (e) {
+        setProblem(
+          `The upload stopped: ${e instanceof Error ? e.message : "unknown error"}. ` +
+            `Filter by the list "${listTag}" and delete what was added before uploading again.`
+        );
+        setBusy("");
+        return;
+      }
       setResult(
-        `Imported ${valid.length} student(s) into list "${listTag}"` +
-          (skipped ? `, skipped ${skipped} invalid row(s).` : ".") +
-          (valid.length ? " They are unassigned — select them and assign." : "")
+        `Imported ${valid.length} student(s) into list "${listTag}".` +
+          (repeated ? ` ${repeated} repeated phone number(s) in the file were left out.` : "") +
+          (skipped ? ` ${skipped} row(s) without a phone were skipped.` : "") +
+          (wrong ? ` ${wrong} have a phone that is not 8 digits, so Masar cannot check them.` : "") +
+          " They are unassigned."
       );
+      // Then ask the main website who is already registered there.
+      try {
+        const r = await checkMasar((n, of) =>
+          setBusy(`Checking with the main Masar website: ${n} of ${of}…`)
+        );
+        setResult(
+          (prev) =>
+            `${prev} Checked with Masar: ${r.matches.length} already registered, ${r.closed} closed. ` +
+            `Use the "Main Masar website" filter to assign only students who are not in Masar.`
+        );
+      } catch (e) {
+        setProblem(
+          `The students are saved, but the Masar check did not finish: ${
+            e instanceof Error ? e.message : "unknown error"
+          } Run it again from the Masar Check page.`
+        );
+      }
+      setBusy("");
+      onChecked();
     };
     reader.readAsText(file);
     e.target.value = "";
@@ -788,6 +946,7 @@ function BulkUploadPanel({
           <input
             type="file"
             accept=".csv,text/csv"
+            disabled={!!busy}
             onChange={handleFile}
             className="hidden"
           />
@@ -799,7 +958,17 @@ function BulkUploadPanel({
           Close
         </button>
       </div>
+      {busy && (
+        <p role="status" className="text-sm font-medium text-blue-700">
+          {busy} Keep this page open.
+        </p>
+      )}
       {result && <p className="text-sm font-medium text-green-700">{result}</p>}
+      {problem && (
+        <p role="alert" className="text-sm font-medium text-red-700">
+          {problem}
+        </p>
+      )}
     </div>
   );
 }

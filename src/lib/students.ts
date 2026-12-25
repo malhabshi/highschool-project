@@ -4,6 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { uid } from "@/lib/uid";
 
+// open = registered there and active, closed = registered but closed, none = not there.
+export type MasarStatus = "open" | "closed" | "none";
+
 // Student records. `assignedTo` is the user id (profile) who manages them.
 export type Student = {
   id: string;
@@ -18,7 +21,12 @@ export type Student = {
   pipeline?: string; // "yellow" | "blue"
   source?: string; // "my-students" for ones created on the My Students page
   blueSeen?: boolean; // admin has reviewed this dark-blue student
-  sentToMasarAt?: string | null; // ISO timestamp when admin sent it to Masar
+  sentToMasarAt?: string | null; // ISO timestamp when it was sent to Masar
+  masarStatus?: MasarStatus | null; // what the main Masar website says
+  masarCheckedAt?: string | null;
+  masarApplications?: number | null; // how many applications there
+  sentToMasarBy?: string | null; // staff member who sent it
+  masarHiddenAt?: string | null; // hidden: already open on the main Masar website
   createdAt?: string;
   gender?: string; // "M" | "F" | "N/A"
   studentNumber?: string; // set for students imported via bulk upload
@@ -55,6 +63,16 @@ export type Row = {
   source: string | null;
   blue_seen: boolean | null;
   sent_to_masar_at: string | null;
+  masar_hidden_at: string | null;
+  masar_status?: MasarStatus | null;
+  masar_checked_at?: string | null;
+  masar_applications?: number | null;
+  sent_to_masar_by?: string | null;
+  masar_checks?: {
+    status: MasarStatus;
+    checked_at: string;
+    applications: number | null;
+  } | null;
   created_at: string | null;
   gender: string | null;
   student_number: string | null;
@@ -82,6 +100,11 @@ export function fromRow(r: Row): Student {
     source: r.source ?? undefined,
     blueSeen: r.blue_seen ?? false,
     sentToMasarAt: r.sent_to_masar_at ?? null,
+    masarApplications: r.masar_applications ?? r.masar_checks?.applications ?? null,
+    sentToMasarBy: r.sent_to_masar_by ?? null,
+    masarHiddenAt: r.masar_hidden_at ?? null,
+    masarStatus: r.masar_status ?? r.masar_checks?.status ?? null,
+    masarCheckedAt: r.masar_checked_at ?? r.masar_checks?.checked_at ?? null,
     createdAt: r.created_at ?? undefined,
     gender: r.gender ?? "N/A",
     studentNumber: r.student_number ?? undefined,
@@ -311,8 +334,9 @@ export function useMyStudentsData() {
     const my = ++reqId.current;
     const { data } = await supabase
       .from("students")
-      .select("*")
+      .select("*, masar_checks(status, checked_at, applications)")
       .eq("source", "my-students")
+      .is("masar_hidden_at", null)
       .order("created_at", { ascending: true });
     if (my !== reqId.current) return;
     setStudents((data ?? []).map((r) => fromRow(r as Row)));
@@ -396,26 +420,36 @@ export function useMyStudentsData() {
   return { students, addStudent, update, requestDeletion, remove, loaded };
 }
 
+// Students already seen in this tab, so opening a profile shows it at once while
+// the latest version loads.
+const seen = new Map<string, Student>();
+export function rememberStudents(list: Student[]) {
+  if (seen.size > 2000) seen.clear();
+  for (const s of list) seen.set(s.id, s);
+}
+
 // Targeted data for a single student profile: the student, its duplicates, and
 // its prev/next neighbours — without loading the whole table.
 export function useStudentProfile(id: string, role: string, userId: string) {
-  const [student, setStudent] = useState<Student | null>(null);
+  const [student, setStudent] = useState<Student | null>(() => seen.get(id) ?? null);
   const [duplicates, setDuplicates] = useState<Student[]>([]);
   const [prevId, setPrevId] = useState<string | null>(null);
   const [nextId, setNextId] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(() => seen.has(id));
   const reqId = useRef(0);
 
   const load = useCallback(async () => {
     const my = ++reqId.current;
-    setLoaded(false);
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("students")
-      .select("*")
+      .select("*, masar_checks(status, checked_at, applications)")
       .eq("id", id)
       .maybeSingle();
     if (my !== reqId.current) return;
+    if (error && seen.has(id)) return; // keep what is on screen
     const s = data ? fromRow(data as Row) : null;
+    if (s) seen.set(id, s);
+    else seen.delete(id);
     setStudent(s);
     setLoaded(true);
     if (!s) {
@@ -428,7 +462,10 @@ export function useStudentProfile(id: string, role: string, userId: string) {
     const created = s.createdAt ?? "";
     // Neighbour query: same pool bucket + (employees only see their own).
     const neighbour = (dir: "next" | "prev") => {
-      let q = supabase.from("students").select("id");
+      let q = supabase
+        .from("students")
+        .select("*, masar_checks(status, checked_at, applications)")
+        .is("masar_hidden_at", null);
       q = dir === "next" ? q.gt("created_at", created) : q.lt("created_at", created);
       q =
         s.source === "my-students"
@@ -445,6 +482,10 @@ export function useStudentProfile(id: string, role: string, userId: string) {
     ]);
     if (my !== reqId.current) return;
     setDuplicates(((dups.data ?? []) as Row[]).map((r) => fromRow(r)));
+    // The next and previous students are ready before they are opened.
+    rememberStudents(
+      [...(nextRow.data ?? []), ...(prevRow.data ?? [])].map((r) => fromRow(r as Row))
+    );
     setNextId((nextRow.data?.[0]?.id as string) ?? null);
     setPrevId((prevRow.data?.[0]?.id as string) ?? null);
   }, [id, role, userId]);
@@ -467,7 +508,11 @@ export function useStudentProfile(id: string, role: string, userId: string) {
   const update = useCallback(
     async (_id: string, patch: Partial<Omit<Student, "id">>) => {
       reqId.current++;
-      setStudent((prev) => (prev ? { ...prev, ...patch } : prev));
+      setStudent((prev) => {
+        const next = prev ? { ...prev, ...patch } : prev;
+        if (next) seen.set(id, next);
+        return next;
+      });
       await supabase.from("students").update(toRow(patch)).eq("id", id);
     },
     [id]

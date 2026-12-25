@@ -6,6 +6,8 @@ import { useRole } from "@/components/role-context";
 import { useMyStudentsData, duplicatesOf, type Student } from "@/lib/students";
 import { useUsers, nameOf, type User } from "@/lib/users";
 import { telHref } from "@/lib/phone";
+import { SendToMasarButton } from "@/components/send-to-masar";
+import { MasarBadge } from "@/components/masar-status";
 
 // Format an ISO timestamp in Kuwait local time.
 function fmtKuwait(iso: string) {
@@ -112,15 +114,7 @@ export function MyStudents() {
             students={blue}
             onSet={setPipeline}
             badgeFor={isAdmin ? (s) => nameOf(users, s.assignedTo) : undefined}
-            onSend={
-              isAdmin
-                ? (id) =>
-                    update(id, {
-                      blueSeen: true,
-                      sentToMasarAt: new Date().toISOString(),
-                    })
-                : undefined
-            }
+            canSend
             all={students}
             users={users}
             isAdmin={isAdmin}
@@ -151,7 +145,7 @@ function Column({
   students,
   onSet,
   badgeFor,
-  onSend,
+  canSend,
   all,
   users,
   isAdmin,
@@ -163,7 +157,7 @@ function Column({
   students: Student[];
   onSet: (id: string, v: string) => void;
   badgeFor?: (s: Student) => string;
-  onSend?: (id: string) => void;
+  canSend?: boolean;
   all: Student[];
   users: User[];
   isAdmin: boolean;
@@ -207,7 +201,7 @@ function Column({
                     {badgeFor(s)}
                   </span>
                 )}
-                {onSend && !s.blueSeen && (
+                {canSend && isAdmin && !s.blueSeen && (
                   <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-semibold text-white">
                     New
                   </span>
@@ -225,6 +219,9 @@ function Column({
                 >
                   {s.phone}
                 </a>
+              </div>
+              <div className="mt-1">
+                <MasarBadge status={s.masarStatus} applications={s.masarApplications} />
               </div>
               {s.school && (
                 <div className="text-xs text-slate-500">{s.school}</div>
@@ -252,6 +249,7 @@ function Column({
               {s.sentToMasarAt && (
                 <div className="mt-1 text-xs font-medium text-green-700">
                   Sent to Masar · {fmtKuwait(s.sentToMasarAt)}
+                  {s.sentToMasarBy && ` · by ${s.sentToMasarBy}`}
                 </div>
               )}
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
@@ -283,14 +281,11 @@ function Column({
                       Delete
                     </button>
                   )}
-                  {onSend && !s.sentToMasarAt && (
-                    <button
-                      type="button"
-                      onClick={() => onSend(s.id)}
-                      className="rounded-md bg-blue-800 px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-blue-900"
-                    >
-                      Send to Masar
-                    </button>
+                  {canSend && !s.sentToMasarAt && (
+                    <SendToMasarButton
+                      studentId={s.id}
+                      className="rounded-md px-2.5 py-1 text-xs"
+                    />
                   )}
                 </div>
               </div>
