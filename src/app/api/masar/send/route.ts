@@ -40,6 +40,10 @@ export async function POST(req: Request) {
       question: String(q.label).trim(),
       answer: text(s.answers?.[q.id]),
     })),
+    {
+      question: "كم نسبة الطالب بالكورس الأول؟",
+      answer: s.first_course_grade == null ? "" : `${Number(s.first_course_grade)}%`,
+    },
     { question: "رد على الاتصال حق اللقاء التنويري؟", answer: text(s.called_back) },
     { question: "راح يحضر اللقاء التنويري؟", answer: text(s.attending_meeting) },
   ].filter((a) => a.answer);

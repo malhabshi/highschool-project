@@ -521,6 +521,12 @@ export function StudentProfile({ id }: { id: string }) {
               }
             />
           ))}
+          <GradeCard
+            key={student.id}
+            letter={String.fromCharCode(65 + questions.length)}
+            value={student.firstCourseGrade ?? null}
+            onChange={(v) => update(student.id, { firstCourseGrade: v })}
+          />
         </div>
       </div>
 
@@ -543,6 +549,70 @@ export function StudentProfile({ id }: { id: string }) {
           className="w-full resize-y rounded-lg border border-slate-300 p-3 text-sm text-slate-800 outline-none focus:border-blue-500"
         />
       </div>
+    </div>
+  );
+}
+
+// "85", "85.5%", "٨٥٫٥" -> number; "" -> null; anything else -> undefined.
+function parseGrade(raw: string): number | null | undefined {
+  const t = raw
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+    .replace(/[٫,]/g, ".")
+    .replace(/[%٪\s]/g, "");
+  if (!t) return null;
+  if (!/^\d{1,3}(\.\d+)?$/.test(t)) return undefined;
+  const n = Math.round(Number(t) * 100) / 100;
+  return n <= 100 ? n : undefined;
+}
+
+// The student's first-course percentage. Saved when leaving the box or on Enter.
+function GradeCard({
+  letter,
+  value,
+  onChange,
+}: {
+  letter: string;
+  value: number | null;
+  onChange: (v: number | null) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null); // null = not editing
+  const wrong = draft !== null && parseGrade(draft) === undefined;
+
+  function save() {
+    if (draft === null || wrong) return;
+    const next = parseGrade(draft) ?? null;
+    if (next !== value) onChange(next);
+    setDraft(null);
+  }
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+      <label className="block">
+        <span className="mb-3 flex items-start gap-2 font-semibold text-slate-800">
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white">
+            {letter}
+          </span>
+          <span>كم نسبة الطالب بالكورس الأول؟</span>
+        </span>
+        <span className="flex items-center gap-2">
+          <input
+            value={draft ?? value ?? ""}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={save}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            inputMode="decimal"
+            placeholder="85.5"
+            aria-invalid={wrong}
+            className="w-28 rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500 aria-invalid:border-red-500"
+          />
+          <span className="text-slate-500">%</span>
+        </span>
+      </label>
+      {wrong && (
+        <p role="alert" className="mt-2 text-xs text-red-600">
+          Not saved: enter a number from 0 to 100.
+        </p>
+      )}
     </div>
   );
 }

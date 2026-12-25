@@ -37,6 +37,7 @@ export type Student = {
   masarEmployee?: string; // which MASAR employee is helping them
   // Special-use questions (اللقاء التنويري). null = not answered yet.
   calledBack?: boolean | null; // رد على الاتصال حق اللقاء التنويري؟
+  firstCourseGrade?: number | null; // نسبة الكورس الأول (0-100)
   attendingMeeting?: boolean | null; // راح يحضر اللقاء التنويري؟
 };
 
@@ -83,6 +84,7 @@ export type Row = {
   masar_employee: string | null;
   called_back: boolean | null;
   attending_meeting: boolean | null;
+  first_course_grade?: number | null;
 };
 
 export function fromRow(r: Row): Student {
@@ -115,6 +117,7 @@ export function fromRow(r: Row): Student {
     masarEmployee: r.masar_employee ?? "",
     calledBack: r.called_back ?? null,
     attendingMeeting: r.attending_meeting ?? null,
+    firstCourseGrade: r.first_course_grade ?? null,
   };
 }
 
@@ -145,6 +148,8 @@ function toRow(patch: Partial<Omit<Student, "id">>) {
   if (patch.masarEmployee !== undefined)
     row.masar_employee = patch.masarEmployee ?? "";
   if (patch.calledBack !== undefined) row.called_back = patch.calledBack;
+  if (patch.firstCourseGrade !== undefined)
+    row.first_course_grade = patch.firstCourseGrade;
   if (patch.attendingMeeting !== undefined)
     row.attending_meeting = patch.attendingMeeting;
   return row;
